@@ -47,6 +47,9 @@ public class KioskActivity extends AppCompatActivity {
         binding.btnBackTotem.setOnClickListener(v -> handleBack());
         binding.btnConfirmPhone.setOnClickListener(v -> finalizeSchedule());
 
+        // Aplicar máscara de telefone no Totem
+        binding.etPhoneTotem.addTextChangedListener(new com.example.petshop.utils.PhoneMaskWatcher(binding.etPhoneTotem));
+
         new Thread(this::fetchAllServices).start();
     }
 
@@ -168,17 +171,113 @@ public class KioskActivity extends AppCompatActivity {
             return;
         }
 
-        Toast.makeText(this, "Obrigado, " + name + "! Agendamento confirmado.", Toast.LENGTH_LONG).show();
-        
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-            // Limpar estados para o próximo cliente
-            selectedServiceId = -1;
-            selectedTimeId = -1;
-            binding.etNameTotem.setText("");
-            binding.etEmailTotem.setText("");
-            binding.etPhoneTotem.setText("");
-            transitionTo(Step.START);
-        }, 3000);
+        // Validação de formato de e-mail
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+            Toast.makeText(this, "Por favor, insira um e-mail válido", Toast.LENGTH_SHORT).show();
+            binding.etEmailTotem.requestFocus();
+            return;
+        }
+
+        new Thread(() -> {
+            Connection conn = ConexaoMySQL.conectar();
+            if (conn != null) {
+                try {
+                    conn.setAutoCommit(false);
+                    int idUsuario = -1;
+                    int idModelo = -1;
+
+                    // 1. Verificar/Inserir Usuário
+                    PreparedStatement psCheck = conn.prepareStatement("SELECT id_usuario FROM usuario WHERE email = ?");
+                    psCheck.setString(1, email);
+                    ResultSet rsCheck = psCheck.executeQuery();
+                    if (rsCheck.next()) {
+                        idUsuario = rsCheck.getInt(1);
+                    } else {
+                        String senhaPadrao = org.mindrot.jbcrypt.BCrypt.hashpw("senac123", org.mindrot.jbcrypt.BCrypt.gensalt());
+                        PreparedStatement psIns = conn.prepareStatement("INSERT INTO usuario (email, nome_usuario, senha) VALUES (?, ?, ?)", java.sql.Statement.RETURN_GENERATED_KEYS);
+                        psIns.setString(1, email);
+                        psIns.setString(2, name);
+                        psIns.setString(3, senhaPadrao);
+                        psIns.executeUpdate();
+                        ResultSet rsIns = psIns.getGeneratedKeys();
+                        if (rsIns.next()) idUsuario = rsIns.getInt(1);
+                        rsIns.close(); psIns.close();
+                    }
+                    rsCheck.close(); psCheck.close();
+
+                    if (idUsuario != -1) {
+                        // 2. Verificar/Inserir Modelo (Telefone)
+                        PreparedStatement psCheckM = conn.prepareStatement("SELECT id_modelo FROM modelo WHERE id_usuario = ?");
+                        psCheckM.setInt(1, idUsuario);
+                        ResultSet rsCheckM = psCheckM.executeQuery();
+                        if (rsCheckM.next()) {
+                            idModelo = rsCheckM.getInt(1);
+                        } else {
+                            PreparedStatement psInsM = conn.prepareStatement("INSERT INTO modelo (id_usuario, telefone) VALUES (?, ?)", java.sql.Statement.RETURN_GENERATED_KEYS);
+                            psInsM.setInt(1, idUsuario);
+                            psInsM.setString(2, phone);
+                            psInsM.executeUpdate();
+                            ResultSet rsInsM = psInsM.getGeneratedKeys();
+                            if (rsInsM.next()) idModelo = rsInsM.getInt(1);
+                            rsInsM.close(); psInsM.close();
+                        }
+                        rsCheckM.close(); psCheckM.close();
+
+                        // Salvar Usuário e Modelo primeiro para garantir que apareçam no banco
+                        conn.commit();
+
+                        // 3. Buscar Disponibilidade Real (Fallback se mock)
+                        int idDispReal = -1;
+                        PreparedStatement psDisp = conn.prepareStatement("SELECT id_disponibilidade FROM disponibilidade LIMIT 1");
+                        ResultSet rsDisp = psDisp.executeQuery();
+                        if (rsDisp.next()) idDispReal = rsDisp.getInt(1);
+                        rsDisp.close(); psDisp.close();
+
+                        if (idDispReal != -1 && idModelo != -1) {
+                            String sqlAg = "INSERT INTO agendamento (data_hora_agendamento, situacao, id_disponibilidade, id_modelo, id_usuario) VALUES (NOW(), 'Pendente', ?, ?, ?)";
+                            PreparedStatement psAg = conn.prepareStatement(sqlAg);
+                            psAg.setInt(1, idDispReal);
+                            psAg.setInt(2, idModelo);
+                            psAg.setInt(3, idUsuario);
+                            psAg.executeUpdate();
+                            psAg.close();
+
+                            conn.commit();
+                            runOnUiThread(() -> {
+                                Toast.makeText(this, "Obrigado, " + name + "! Agendamento confirmado.", Toast.LENGTH_LONG).show();
+                                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                                    clearKioskFields();
+                                    transitionTo(Step.START);
+                                }, 3000);
+                            });
+                        } else {
+                            // Se não houver disponibilidade cadastrada, o usuário/modelo já foram salvos acima!
+                            runOnUiThread(() -> {
+                                Toast.makeText(this, "Usuário '" + name + "' salvo! Mas adicione registros na tabela 'disponibilidade' do banco para registrar agendamentos.", Toast.LENGTH_LONG).show();
+                                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                                    clearKioskFields();
+                                    transitionTo(Step.START);
+                                }, 3500);
+                            });
+                        }
+                    }
+                    ConexaoMySQL.fecharConexao(conn);
+                } catch (java.sql.SQLException e) {
+                    try { conn.rollback(); } catch (java.sql.SQLException ex) {}
+                    runOnUiThread(() -> Toast.makeText(this, "Erro no banco: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            } else {
+                runOnUiThread(() -> Toast.makeText(this, "Erro de conexão com o servidor", Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void clearKioskFields() {
+        selectedServiceId = -1;
+        selectedTimeId = -1;
+        binding.etNameTotem.setText("");
+        binding.etEmailTotem.setText("");
+        binding.etPhoneTotem.setText("");
     }
 
     interface OnTotemItemClickListener { 

@@ -40,6 +40,9 @@ public class Cadastro extends AppCompatActivity {
         binding.btnRegister.setOnClickListener(v -> cadastrarUsuario());
 
         binding.tvBackToLogin.setOnClickListener(v -> finish());
+
+        // Aplicar máscara de telefone
+        binding.etPhone.addTextChangedListener(new com.example.petshop.utils.PhoneMaskWatcher(binding.etPhone));
     }
 
     private void cadastrarUsuario() {
@@ -53,6 +56,13 @@ public class Cadastro extends AppCompatActivity {
 
         if (nome.isEmpty() || email.isEmpty() || telefone.isEmpty() || senha.isEmpty()) {
             Toast.makeText(this, "Preencha todos os campos", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        // Validação de formato de e-mail
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+            Toast.makeText(this, "Por favor, insira um e-mail válido", Toast.LENGTH_SHORT).show();
+            binding.etEmailRegister.requestFocus();
             return;
         }
 

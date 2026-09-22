@@ -68,6 +68,9 @@ public class PerfilFragment extends Fragment {
         binding.btnSaveProfile.setOnClickListener(v -> atualizarDados());
         binding.btnLogout.setOnClickListener(v -> logout());
 
+        // Aplicar máscara de telefone
+        binding.etProfilePhone.addTextChangedListener(new com.example.petshop.utils.PhoneMaskWatcher(binding.etProfilePhone));
+
         setupConfiguracoes();
     }
 
